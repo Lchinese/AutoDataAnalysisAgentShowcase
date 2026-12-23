@@ -37,6 +37,18 @@ flowchart LR
     LLM[(OpenAI / 通义 / 智谱)] --> AG
 ```
 
+更完整的架构说明、六阶段流程、纠错与沙箱机制见 [docs/architecture.md](docs/architecture.md)。
+
+## 文档导航
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | 系统架构与核心机制：六阶段工作流、混合 LLM 调度、CorrectionChain、Docker 沙箱、认证安全、部署形态 |
+| [docs/evaluation.md](docs/evaluation.md) | 性能评价模型：四层指标体系、AHP 权重确定、消融实验设计与 CPI 综合性能指数 |
+| [docs/api.md](docs/api.md) | 后端 API 设计文档：认证 / 数据集 / 分析 / 报告 / 健康检查接口字段与约束 |
+| [prompts/](prompts/) | Agent 角色与工作流提示词模板（Prompt 工程实践） |
+| [docs/screenshots/](docs/screenshots/) | 运行截图清单（待补充） |
+
 ## 量化成果
 
 | 指标 | 结果 |
