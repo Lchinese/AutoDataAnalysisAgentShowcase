@@ -1,6 +1,11 @@
 # 后端 API 接口文档
 
-本文档包含所有后端 API 接口的详细信息，包括路径、路由和字段定义。
+本文档包含后端主要 API 接口的详细信息，包括路径、路由和字段定义，已按当前实现核对。
+
+> **实现状态说明**
+> - 认证、数据集、分析任务（含列表 / 取消 / 删除）为已实现的主链路接口；
+> - `/api/v1/reports` 报告模块为占位实现（生成占位文本文件），界面中的分析报告实际来自分析任务结果 `result.report`，经 `GET /api/v1/analysis/tasks/{task_id}` 返回；
+> - `/ws/analysis` 端点已实现鉴权、心跳与连接管理，前端当前以轮询任务状态为主（实时推送接线中）。
 
 ---
 
@@ -10,7 +15,9 @@
 - [数据集管理](#数据集管理)
 - [数据分析](#数据分析)
 - [报告生成](#报告生成)
-- [健康检查](#健康检查)
+- [WebSocket 进度通道](#websocket-进度通道)
+- [健康检查与静态资源](#健康检查与静态资源)
+- [附录](#附录)
 
 ---
 
@@ -326,16 +333,15 @@
 |--------|------|------|------|
 | dataset_id | str | 是 | 数据集 ID |
 
-#### 响应字段表
+#### 响应
 
-| 字段名 | 类型 | 描述 |
-|--------|------|------|
-| success | bool | 是否成功 |
-| message | str | 状态消息 |
+成功返回 `204 No Content`，无响应体。
 
 ---
 
 ## 数据分析
+
+> 说明：创建类接口返回 `202 Accepted`（任务异步执行），任务状态与结果通过任务查询接口获取；任务相关响应字段为 camelCase（如 `taskType`、`datasetId`）。
 
 ### 1. 创建 EDA 任务
 
@@ -411,11 +417,33 @@
 
 ---
 
-### 4. 查询任务状态
+### 4. 获取任务列表
+
+**路径名**: `/api/v1/analysis/tasks`  
+**路由**: `GET`  
+**说明**: 获取当前用户的分析任务列表（需要 JWT 认证）
+
+#### 查询参数
+
+| 字段名 | 类型 | 必填 | 描述 |
+|--------|------|------|------|
+| status | str | 否 | 按状态筛选（pending/running/completed/failed/cancelled） |
+| task_type | str | 否 | 按任务类型筛选（eda/hypothesis_test/prediction） |
+
+#### 响应字段表
+
+| 字段名 | 类型 | 描述 |
+|--------|------|------|
+| success | bool | 是否成功 |
+| data | TaskResponse[] | 任务列表 |
+
+---
+
+### 5. 查询任务状态
 
 **路径名**: `/api/v1/analysis/tasks/{task_id}`  
 **路由**: `GET`  
-**说明**: 获取分析任务的当前状态和进度（需要 JWT 认证）
+**说明**: 获取分析任务的当前状态和进度（需要 JWT 认证）；报告页通过本接口返回的 `result.report` 展示分析报告
 
 #### 路径参数
 
@@ -434,21 +462,62 @@
 
 | 字段名 | 类型 | 描述 |
 |--------|------|------|
-| task_id | str | 任务 ID |
-| task_type | str | 任务类型（eda/hypothesis_test/prediction） |
-| dataset_id | str | 数据集 ID |
-| status | str | 任务状态（queued/running/completed/failed） |
-| progress | int | 进度百分比（0-100） |
-| options | dict | 任务选项 |
-| result | any | 任务结果 |
-| error_message | str | 错误消息 |
-| created_at | datetime | 创建时间 |
-| started_at | datetime | 开始时间 |
-| completed_at | datetime | 完成时间 |
+| id | str | 任务 ID |
+| taskType | str | 任务类型（eda/hypothesis_test/prediction） |
+| datasetId | str | 数据集 ID |
+| status | str | 任务状态（pending/running/completed/failed/cancelled） |
+| progress | int | 进度百分比（0-100，工作流按阶段上报 30 → 40 → 50 → 60 → 75 → 80 → 90 → 100） |
+| result | str \| null | 任务结果 JSON 字符串（含 summary、analysis_results、charts、report 等字段） |
+| errorMessage | str \| null | 错误消息 |
+| createdAt | datetime | 创建时间 |
+
+---
+
+### 6. 取消任务
+
+**路径名**: `/api/v1/analysis/tasks/{task_id}/cancel`  
+**路由**: `POST`  
+**说明**: 取消正在执行的分析任务（需要 JWT 认证）
+
+#### 路径参数
+
+| 字段名 | 类型 | 必填 | 描述 |
+|--------|------|------|------|
+| task_id | str | 是 | 任务 ID |
+
+#### 响应字段表
+
+| 字段名 | 类型 | 描述 |
+|--------|------|------|
+| success | bool | 是否取消成功（任务不存在或已完成时返回 false） |
+| message | str | 状态消息（任务已取消 / 任务不存在或已完成） |
+
+---
+
+### 7. 删除任务
+
+**路径名**: `/api/v1/analysis/tasks/{task_id}`  
+**路由**: `DELETE`  
+**说明**: 删除指定的分析任务及其关联报告
+
+#### 路径参数
+
+| 字段名 | 类型 | 必填 | 描述 |
+|--------|------|------|------|
+| task_id | str | 是 | 任务 ID |
+
+#### 响应字段表
+
+| 字段名 | 类型 | 描述 |
+|--------|------|------|
+| success | bool | 是否成功 |
+| message | str | 状态消息（任务删除成功） |
 
 ---
 
 ## 报告生成
+
+> 当前 `/api/v1/reports` 为占位模块（生成占位文本文件）；界面中的分析报告来自工作流输出，经分析任务查询接口的 `result.report` 返回。
 
 ### 1. 生成报告
 
@@ -536,9 +605,38 @@
 
 ---
 
-## 健康检查
+## WebSocket 进度通道
 
-### 健康检查接口
+**路径名**: `/ws/analysis?token={access_token}&session_id={session_id}`  
+**协议**: WebSocket  
+**说明**: 分析任务进度与结果实时推送通道（鉴权、心跳、断线清理已实现；前端当前以轮询任务状态为主，推送接线中）
+
+#### 连接参数（Query）
+
+| 参数名 | 类型 | 必填 | 描述 |
+|--------|------|------|------|
+| token | str | 是 | JWT 访问令牌 |
+| session_id | str | 是 | 会话唯一标识 |
+
+#### 消息类型（服务端 → 客户端）
+
+| type | 说明 | 主要字段 |
+|------|------|----------|
+| connected | 连接成功 | session_id、timestamp |
+| progress_update | 进度更新 | progress、message、details |
+| execution_log | 执行日志 | log_type、content |
+| preview_ready | 预览就绪 | thumbnail_url、key_findings |
+| final_delivery | 交付完成 | report_url、charts |
+| error | 错误通知 | error_code、message |
+| pong | 心跳响应 | timestamp |
+
+> 心跳超时（默认 60 秒无消息）服务端断开连接（close code 4008）。
+
+---
+
+## 健康检查与静态资源
+
+### 1. 健康检查接口
 
 **路径名**: `/health`  
 **路由**: `GET`  
@@ -549,7 +647,26 @@
 | 字段名 | 类型 | 描述 |
 |--------|------|------|
 | status | str | 服务状态（healthy） |
-| version | str | 服务版本号 |
+| version | str | 服务版本号（当前 1.1.0） |
+
+---
+
+### 2. 图表文件服务
+
+**路径名**: `/charts/{filename}`  
+**路由**: `GET`  
+**说明**: 读取 `./output/charts` 下的分析图表并返回 PNG（前端以图片形式展示）
+
+#### 路径参数
+
+| 字段名 | 类型 | 必填 | 描述 |
+|--------|------|------|------|
+| filename | str | 是 | 图表文件名（仅 `.png` 可访问） |
+
+#### 响应
+
+- 存在：`image/png` 文件流
+- 不存在：`{"error": "Chart not found"}`
 
 ---
 
@@ -669,6 +786,6 @@ Authorization: Bearer {access_token}
 
 ---
 
-**文档版本**: 1.2.0  
-**最后更新**: 2026-08-30  
+**文档版本**: 1.3.0  
+**最后更新**: 2026-12-23  
 **API 版本**: v1

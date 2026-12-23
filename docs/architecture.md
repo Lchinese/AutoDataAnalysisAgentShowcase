@@ -15,10 +15,10 @@
 
 ```
 ┌────────────────────────── 接入层 ──────────────────────────┐
-│  React Web 前端（Ant Design + ECharts + Zustand）          │
+│  React Web 前端（Ant Design 6 + Zustand 状态管理）         │
 │  Electron 桌面客户端（复用 Web 渲染层 + 本地后端管理）       │
 └──────────────────────┬────────────────────────────────────┘
-                       │ REST /api/v1 + WebSocket
+                       │ REST /api/v1 + WebSocket 端点
 ┌──────────────────────▼────────────────────────────────────┐
 │              FastAPI 后端（分层：路由 → 服务 → 仓储）         │
 │  认证 / 数据集 / 分析任务 / 报告   │  JWT 双 Token + 黑名单   │
@@ -110,7 +110,7 @@ sequenceDiagram
 
 | 约束 | 取值 | 说明 |
 | --- | --- | --- |
-| 镜像 | `python:3.10-slim` | 预装 pandas / numpy / matplotlib / seaborn 依赖 |
+| 镜像 | `python:3.10-slim` | 基础 Python 镜像；执行脚本由 CodeExecutor 统一包装并导入 pandas / numpy / matplotlib / seaborn |
 | 网络 | `network_disabled=True` | 容器内无网络访问 |
 | 内存 | `mem_limit=2g` | 防止内存耗尽 |
 | CPU | `nano_cpus = 2.0 × 1e9` | 限制为 2 核 |
@@ -118,7 +118,7 @@ sequenceDiagram
 | 挂载 | 仅会话工作空间 → `/workspace` | 数据集复制到 `workspace/data`，图表输出到 `workspace/output/charts` |
 | 生命周期 | 每次执行后 `remove(force=True)` | 容器即用即毁，异常路径也在 `finally` 中清理 |
 
-执行脚本由 CodeExecutor 统一包装：固定工作目录、非交互式 Matplotlib 后端、注入 `dataset_path` 变量，并把 LLM 代码包进「用户代码开始 / 结束」标记之间，便于审计。若运行环境本身在容器内（无法 Docker-in-Docker），自动降级为本地线程池执行并保留超时保护，保证开发环境可用。
+执行脚本由 CodeExecutor 统一包装：固定工作目录、非交互式 Matplotlib 后端、注入 `dataset_path` 变量，并把 LLM 代码包进「用户代码开始 / 结束」标记之间，便于审计。若运行环境本身在容器内（无法 Docker-in-Docker）或 Docker daemon 不可用，自动降级为本地线程池执行并保留超时保护，结果中以 `execution_mode` 标记实际执行模式（`docker` / `local`），保证开发环境可用。
 
 ## 5. 认证与安全体系
 
@@ -153,14 +153,14 @@ Src/Backend/
 | --- | --- | --- |
 | 认证 | `/api/v1/auth` | 注册、登录、刷新 Token、当前用户、修改密码、登出、注销账号 |
 | 数据集 | `/api/v1/datasets` | 创建 / 上传、列表、详情、更新、预览、删除 |
-| 分析 | `/api/v1/analysis` | 创建 EDA / 假设检验 / 预测模型任务，查询状态，取消任务 |
-| 报告 | `/api/v1/reports` | 生成、查询、下载报告（PDF / HTML / Markdown） |
+| 分析 | `/api/v1/analysis` | 创建 EDA / 假设检验 / 预测模型任务，任务列表 / 状态查询，取消与删除任务 |
+| 报告 | `/api/v1/reports` | 报告生成、查询、下载（占位实现，预留 PDF / HTML / Markdown） |
 
-统一响应格式 `{success, message, data, meta}`，错误响应 `{success, error:{code, message, details}}`；分析进度推送通过 WebSocket 通道实现，前端同时保留轮询兜底。
+统一响应格式 `{success, message, data, meta}`，错误响应 `{success, error:{code, message, details}}`；分析进度由前端轮询 `GET /api/v1/analysis/tasks/{task_id}` 获取，后端同时提供 `/ws/analysis` WebSocket 端点（鉴权、心跳、连接管理已实现），实时推送仍在接线中（见 §12）。
 
 ## 7. 前端与桌面端
 
-- **Web 前端**（React + TypeScript + Vite）：Ant Design 6 组件、ECharts 6 图表、Zustand 状态管理（`authStore` / `analysisStore`），按功能模块组织 `features/`（dashboard / dataset / analysis / report / history / auth / help），支持亮/暗主题；
+- **Web 前端**（React + TypeScript + Vite）：Ant Design 6 组件、Zustand 状态管理（`authStore` / `analysisStore`），按功能模块组织 `features/`（dashboard / dataset / analysis / report / history / auth / help），支持亮/暗主题；图表以服务端 matplotlib / seaborn 生成的 PNG 呈现（经 `/charts/{filename}` 访问）；
 - **Electron 桌面端**：主进程负责窗口与本地后端管理（自动探测 8000 端口，Docker 后端已运行则直接复用），preload 提供安全 IPC 桥接，渲染进程复用 Web 组件，通过 `electron-builder` 打包为 `.exe`。
 
 ## 8. 部署形态
@@ -179,8 +179,8 @@ flowchart LR
 ```
 
 - Web 前端以静态构建产物由 Nginx 托管并代理 `/api`；后端代码通过 Volume 挂载，修改后重启容器即可生效；
-- 本地开发也支持 `uv sync` + `python -m Src.Backend.main` + `npm run dev` 的方式，以及无 Web 场景直接运行 `python -m Src.Agents.workflow.orchestrator`；
-- 启动脚本 `Scripts/start.ps1` 串联「Docker 服务启动 → 后端就绪检测 → 端口清理 → 桌面端启动」。
+- 本地开发也支持 `uv sync` + `python -m Src.Backend.main` + `npm run dev` 的方式；
+- 启动脚本 `Scripts/start.ps1` 串联「Docker 服务启动 → 等待后端就绪 → 清理 5173 端口旧进程 → 启动桌面端」。
 
 ## 9. 提示词工程
 
@@ -204,7 +204,7 @@ Prompts/
 
 ## 10. 性能评价体系
 
-系统配套了完整的效果评价方案，见 [evaluation.md](evaluation.md)：四层指标体系（执行安全 / 分析能力 / 结果质量 / 运行效率）、AHP 层次分析法确定权重、消融实验（w/o CorrectionChain、w/o 六阶段流水线、w/o 沙箱、w/o 模板策略、纯 LLM 基线）与综合性能指数 CPI，用于量化验证各核心机制的真实贡献。
+系统配套了完整的效果评价方案，见 [evaluation.md](evaluation.md)：四层指标体系（维度 → 子维度 → 指标 → 子指标）覆盖五个维度（D1 数据安全与沙箱隔离、D2 分析自动化程度、D3 分析质量与准确性、D4 系统性能与 LLM 效率、D5 成本效益），采用 AHP 层次分析法确定权重，并设计消融实验（w/o CorrectionChain、w/o 六阶段流水线、w/o 沙箱、w/o 模板策略、纯 LLM 基线）与综合性能指数 CPI，用于量化验证各核心机制的真实贡献。
 
 ## 11. 工程化与测试
 
@@ -218,6 +218,7 @@ Prompts/
 为保证展示内容与代码一致，以下为当前已知边界：
 
 - WebSocket 连接管理与消息处理器已实现，分析进度主要经轮询在界面展示，进度实时推送仍在接线中；
+- 独立的 `/api/v1/reports` 报告模块当前为占位实现（生成占位文本文件）；界面中的分析报告来自工作流产出的 `report` 结果，经 `GET /api/v1/analysis/tasks/{task_id}` 返回；
+- 默认沙箱镜像为 `python:3.10-slim`，未内置数据分析依赖；在 Windows 开发环境、容器内或 Docker daemon 不可用时自动降级为本地执行（展示截图即为本地执行模式产出）；
 - 预览模式（测试执行后等待用户确认再全量执行）在编排器中预留了开关，前端交互尚未接入；
-- 在容器内运行时自动降级为本地执行（Docker-in-Docker 不可用），资源隔离以 Docker 部署形态为准；
-- 评价体系中的自动化指标采集与基准测试运行器按规划分批落地中（见 `性能评价规划` 中的指标采集实现规划）。
+- 评价体系中的自动化指标采集与基准测试运行器按规划分批落地中（见 [evaluation.md](evaluation.md) 第 8 节）。
